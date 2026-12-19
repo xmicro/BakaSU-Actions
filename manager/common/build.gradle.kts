@@ -107,6 +107,8 @@ android {
 }
 
 dependencies {
+    testImplementation(libs.junit)
+    testImplementation(libs.mockwebserver)
     lintChecks(project(":lint-rules"))
     api(platform(libs.koin.bom))
     api(libs.koin.core)

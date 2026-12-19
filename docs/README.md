@@ -1,4 +1,5 @@
-# BakaSU
+# BakaSU Actions
+### BakaSU with GitHub Actions support!
 <img align='right' src='BakaSU_Full.svg' width='220px' alt="BakaSU Icon">
 
 Formerly known as: ReSukiSU
@@ -6,6 +7,14 @@ Formerly known as: ReSukiSU
 **English** | [简体中文](./zh/README.md)
 
 A [`tiann/KernelSU`](https://github.com/tiann/KernelSU)'s downstream, added some personal changes.
+
+Follows upstream BakaSU with the ability to update modules with GitHub Actions/CI builds! Supports individual module selection, GitHub authentication (supports login or API token) w/ fallback to nightly.link (toggleable), easy auto-search/population with available repo/workflow/artifact names!, glob wildcard support for workflow/artifact/file names, intelligent and persistent caching (+ mindful request handling), and optional custom run selection (lists recent runs, or enter custom run ID/URL). Uses multi-layer ZIP and artifact verification using `build.prop` checks, SHA checks, etc., and handles errors/fallback gracefully.
+
+The goal of this project is to eventually be destroyed and merged with upstream. It has been submitted for PR here: https://github.com/Baka-SU/BakaSU/pull/702. I will loosely maintain it until then for my own personal use.
+
+Installation: Before installing, go to BakaSU settings and set up a Dynamic Manager with size 724 and hash a3d00bc871b0684fb200159ed5ed1c75f8e1b6834da8646c4f06d820e7797b28. (Will apply to all CI as of 12/6.) [https://github.com/xmicro/BakaSU-Actions/actions/runs/47742133441](https://github.com/xmicro/BakaSU-Actions/actions/runs/47850900451) Check latest runs.
+
+Disclaimer: Made with the assistance of AI. Not a zero-shot/"AI slop" project. Design was human-directed and involved extensive iteration. Manually verified and tested. Cross-audited by different agents.
 
 [![Latest release](https://img.shields.io/github/v/release/Baka-SU/BakaSU?label=Release&logo=github)](https://github.com/Baka-SU/BakaSU/releases/latest)
 [![Latest CI build (nightly.link)](https://img.shields.io/badge/nightly.link-Latest%20CI%20Build-800080)](https://nightly.link/Baka-SU/BakaSU/workflows/build-manager/main)

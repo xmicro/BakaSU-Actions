@@ -132,3 +132,6 @@ jobs:
       - name: Check Manager Lint
         run: |
           ./gradlew --build-cache :common:lintDebug :mobile:lintDebug :wear:lintDebug
+
+      - name: Run Manager Unit Tests
+        run: ./gradlew :common:testDebugUnitTest
