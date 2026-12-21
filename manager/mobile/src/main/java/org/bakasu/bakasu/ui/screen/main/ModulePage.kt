@@ -115,6 +115,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.FixedScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -142,6 +143,7 @@ import org.bakasu.bakasu.domain.model.InstalledModule
 import org.bakasu.bakasu.domain.model.MetaModuleStatus
 import org.bakasu.bakasu.domain.model.ModuleReadme
 import org.bakasu.bakasu.domain.model.ModuleUpdateVerification
+import org.bakasu.bakasu.domain.model.actionsMessage
 import org.bakasu.bakasu.domain.usecase.EnqueueDownloadUseCase
 import org.bakasu.bakasu.domain.usecase.ExtractModuleNameUseCase
 import org.bakasu.bakasu.domain.usecase.IsModuleUriAccessibleUseCase
@@ -867,7 +869,7 @@ private fun ModuleList(
             val (artifact, prepared) = outcome.getOrElse { e ->
                 Log.w("ActionsUpdate", "Preparation failed for ${module.id}: ${e.javaClass.simpleName}")
                 withContext(Dispatchers.Main) {
-                    actionsFailure = module to (e.message ?: context.getString(R.string.actions_download_error))
+                    actionsFailure = module to (e.actionsMessage(R.string.actions_download_error).resolve(context.resources))
                 }
                 return
             }
@@ -878,7 +880,7 @@ private fun ModuleList(
                     if (ch in "\\`*_{}[]()#+-.!<>|") "\\$ch" else ch.toString()
                 }.joinToString("")
                 val content = buildString {
-                    append("GitHub Actions: ${md(artifact.source.repo)} / ${md(artifact.name)}\n\n")
+                    append(context.getString(R.string.actions_artifact_label, md(artifact.source.repo), md(artifact.name))).append("\n\n")
                     append(context.getString(R.string.actions_build, artifact.run, artifact.attempt, md(artifact.event))).append("\n\n")
                     if (artifact.title.isNotBlank()) append("${md(artifact.title)}\n\n")
                     append(context.getString(R.string.actions_commit, "`${artifact.sha.take(12)}`")).append("\n\n")
@@ -1662,7 +1664,7 @@ fun ModuleItem(
                 }
             }
             module.actionsUpdateError?.let { error ->
-                Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                Text(error.resolve(LocalResources.current), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
 
             Spacer(modifier = Modifier.height(16.dp))

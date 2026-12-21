@@ -25,7 +25,7 @@ class ActionsTransportTest {
             server.enqueue(MockResponse().setResponseCode(200).setBody("payload").setHeader("ETag", "test"))
             val client = OkHttpClient()
             val result = client.executeCancellable(Request.Builder().url(server.url("/test")).build()) {
-                Triple(it.code, it.header("ETag"), it.body!!.string())
+                Triple(it.code, it.header("ETag"), it.body.string())
             }
             check(result == Triple(200, "test", "payload"))
             check(server.takeRequest(2, TimeUnit.SECONDS)?.path == "/test")
@@ -91,7 +91,7 @@ class ActionsTransportTest {
                 .build()
             val request = Request.Builder().url(server.url("/slow")).build()
             val task = async(Dispatchers.IO) {
-                client.executeCancellable(request) { it.body!!.string() }
+                client.executeCancellable(request) { it.body.string() }
             }
             try {
                 check(server.takeRequest(5, TimeUnit.SECONDS)?.path == "/slow")

@@ -7,7 +7,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.HttpUrl
+import org.bakasu.bakasu.R
 import org.bakasu.bakasu.domain.model.ActionsArtifact
+import org.bakasu.bakasu.domain.model.ActionsFailure
 import org.bakasu.bakasu.domain.model.ActionsSource
 import org.bakasu.bakasu.domain.model.InstalledModule
 import org.junit.Test
@@ -197,7 +199,7 @@ class ActionsFinderTest {
         collision = true
         api.cached.clear()
         api.requests.clear()
-        check(runCatching { ActionsUpdateFinder(api).newest(module, s, null) }.exceptionOrNull()?.message?.contains("share this name") == true)
+        check((runCatching { ActionsUpdateFinder(api).newest(module, s, null) }.exceptionOrNull() as? ActionsFailure)?.reason?.id == R.string.actions_ambiguous_ref)
         check(api.requests.none { it.pathSegments.last() == "runs" })
     }
 
@@ -252,7 +254,7 @@ class ActionsFinderTest {
         check(api.requests.size == before)
         for (suffix in listOf("/attempts/2", "/attempts/2/")) {
             val failure = runCatching { finder.select(source, null, base + suffix) }.exceptionOrNull()
-            check(failure?.message?.startsWith("Attempt-specific URLs are not supported") == true)
+            check((failure as? ActionsFailure)?.reason?.id == R.string.actions_attempt_url)
         }
         for (bad in listOf(
             "0", "-4", "https://github.com/other/modules/actions/runs/4000",
@@ -270,7 +272,7 @@ class ActionsFinderTest {
         response = selected
         artifactIds = longArrayOf(52, 53)
         api.cached.clear()
-        check(runCatching { finder.select(source, null, "4000") }.exceptionOrNull()?.message?.startsWith("Multiple artifacts") == true)
+        check((runCatching { finder.select(source, null, "4000") }.exceptionOrNull() as? ActionsFailure)?.reason?.id == R.string.actions_multiple_matches)
     }
 
     @Test fun emptyBranchDiscoveryDoesNotRequestRuns() = runBlocking {

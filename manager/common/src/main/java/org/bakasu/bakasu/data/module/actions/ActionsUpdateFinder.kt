@@ -14,9 +14,12 @@ import kotlinx.serialization.json.long
 import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.bakasu.bakasu.R
 import org.bakasu.bakasu.domain.model.ActionsArtifact
+import org.bakasu.bakasu.domain.model.ActionsFailure
 import org.bakasu.bakasu.domain.model.ActionsSource
 import org.bakasu.bakasu.domain.model.InstalledModule
+import org.bakasu.bakasu.domain.model.requireActions
 import org.bakasu.bakasu.domain.model.unsupportedActionsEvents
 
 internal fun JsonObject.text(name: String) = (this[name] as? JsonPrimitive)?.contentOrNull.orEmpty()
@@ -64,7 +67,7 @@ internal class ActionsUpdateFinder(private val api: ActionsMetadataApi) {
             result += p.items
             if (!p.next) return result
         }
-        if (strict) throw IncompleteActionsSearch("${key ?: "GitHub"} listing incomplete: more than ${max * ACTIONS_PAGE_SIZE} results; narrow the source")
+        if (strict) throw IncompleteActionsSearch(R.string.actions_listing_limit, max * ACTIONS_PAGE_SIZE)
         return result
     }
     private suspend fun json(u: HttpUrl, beforeRequest: (() -> Unit)? = null) = parseObject(api.response(u, beforeRequest = beforeRequest).value)
@@ -75,7 +78,7 @@ internal class ActionsUpdateFinder(private val api: ActionsMetadataApi) {
     }
 
     private suspend fun ref(s: ActionsSource, path: List<String>, name: String, tagLookup: Boolean = false): ActionsResponse {
-        require(name.isNotEmpty() && name.split('/').none { it == "." || it == ".." }) { "Invalid Git reference" }
+        requireActions(name.isNotEmpty() && name.split('/').none { it == "." || it == ".." }, R.string.actions_invalid_ref)
         return api.response(
             url(s.repo, *(path + name).toTypedArray()),
             expected404 = true,
@@ -84,7 +87,7 @@ internal class ActionsUpdateFinder(private val api: ActionsMetadataApi) {
     }
 
     suspend fun discover(s: ActionsSource): ActionsUpdates.Discovery {
-        require(s.repo.matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")) && s.repo.split('/').none { it == "." || it == ".." }) { "Enter owner/repository first" }
+        requireActions(s.repo.matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")) && s.repo.split('/').none { it == "." || it == ".." }, R.string.actions_repo_invalid)
         val workflows = pages(url(s.repo, "actions", "workflows"), "workflows", 2).map { it.text("path").substringAfterLast('/') }
         val refs = pages(url(s.repo, "branches"), max = 2).map { it.text("name") }
         val artifacts = if (s.workflow.isNotBlank() && s.ref.isNotBlank()) {
@@ -126,8 +129,8 @@ internal class ActionsUpdateFinder(private val api: ActionsMetadataApi) {
         ?.takeIf { it.source.sameStream(s) && it.workflowId == workflowId && it.repositoryId == repositoryId && validCreatedAt(it.createdAt) != null }
 
     private suspend fun verifyBranch(s: ActionsSource) {
-        require(ref(s, listOf("branches"), s.ref).status != 404) { "Branch missing or inaccessible" }
-        require(ref(s, listOf("git", "ref", "tags"), s.ref, tagLookup = true).status == 404) { "Branch and tag share this name; cannot safely distinguish runs" }
+        requireActions(ref(s, listOf("branches"), s.ref).status != 404, R.string.actions_branch_missing)
+        requireActions(ref(s, listOf("git", "ref", "tags"), s.ref, tagLookup = true).status == 404, R.string.actions_ambiguous_ref)
     }
 
     private fun candidate(
@@ -142,7 +145,7 @@ internal class ActionsUpdateFinder(private val api: ActionsMetadataApi) {
         return ActionsArtifact(
             s, workflowId, run.requiredLong("id"), run.requiredLong("run_number"), run.integer("run_attempt", 1),
             a.requiredLong("id"), a.requiredText("name"), run.requiredText("head_sha"), digest(a), run.requiredText("event"), public, repositoryId,
-            requireNotNull(validCreatedAt(run.text("created_at"))) { "GitHub returned an invalid run creation time" }, run.text("display_title"),
+            validCreatedAt(run.text("created_at")) ?: throw ActionsFailure(R.string.actions_invalid_response), run.text("display_title"),
         )
     }
 
@@ -203,10 +206,10 @@ internal class ActionsUpdateFinder(private val api: ActionsMetadataApi) {
         ) {
             workflowId = refreshWorkflowId(workflowUrl)
         }
-        require(run.number("id") == id && eligible(s, run, repositoryId, workflowId)) { "Run does not match the configured workflow, branch or events, or was not successful" }
+        requireActions(run.number("id") == id && eligible(s, run, repositoryId, workflowId), R.string.actions_ineligible)
         val matches = artifactList(s, id, run.integer("run_attempt", 1)).filter { activeArtifact(it) && glob(s.artifact, it.requiredText("name")) }
-        require(matches.isNotEmpty()) { "No matching available artifact in selected run" }
-        require(matches.size == 1) { "Multiple artifacts match; narrow the artifact pattern" }
+        requireActions(matches.isNotEmpty(), R.string.actions_no_match_selected)
+        requireActions(matches.size == 1, R.string.actions_multiple_matches)
         return candidate(s, repositoryId, workflowId, !repo.getValue("private").jsonPrimitive.boolean, run, matches.single())
     }
 
@@ -254,7 +257,7 @@ internal class ActionsUpdateFinder(private val api: ActionsMetadataApi) {
                     val matches = named.filter(::activeArtifact)
                     if (named.size > matches.size) expiredMatch = true
                     if (matches.isEmpty()) continue
-                    require(matches.size == 1) { "Multiple artifacts match; narrow the artifact pattern" }
+                    requireActions(matches.size == 1, R.string.actions_multiple_matches)
                     val a = matches.single()
                     if (previous != null && a.requiredLong("id") == previous.id) {
                         sameArtifact = true
@@ -265,11 +268,11 @@ internal class ActionsUpdateFinder(private val api: ActionsMetadataApi) {
                 if (!batch.next) {
                     api.ensureCurrent()
                     if (previous != null && (!eligibleRun || sameArtifact)) return null
-                    if (expiredMatch) error("Matching artifacts have expired; no available matching artifact")
-                    if (!eligibleRun) error("No eligible successful workflow run")
-                    error("No matching available artifact in eligible runs")
+                    if (expiredMatch) throw ActionsFailure(R.string.actions_expired_artifacts)
+                    if (!eligibleRun) throw ActionsFailure(R.string.actions_no_runs)
+                    throw ActionsFailure(R.string.actions_no_match)
                 }
-                if (n == ACTIONS_RUN_PAGES) throw IncompleteActionsSearch("Search limit reached: examined ${ACTIONS_RUN_PAGES * ACTIONS_PAGE_SIZE} workflow runs; no qualifying artifact found in that range")
+                if (n == ACTIONS_RUN_PAGES) throw IncompleteActionsSearch(R.string.actions_history_limit, ACTIONS_RUN_PAGES * ACTIONS_PAGE_SIZE)
             }
             check(restart)
         }
@@ -287,15 +290,14 @@ internal fun parseRunId(s: ActionsSource, input: String): Long {
             parts.size == 7 && parts[5] in setOf("job", "attempts") &&
                 parts[6].matches(Regex("[0-9]+")) && parts[6].toLongOrNull()?.let { it > 0 } == true
             )
-        require(
+        requireActions(
             u != null && u.isHttps && u.host == "github.com" && u.port == 443 &&
                 u.username.isEmpty() && u.password.isEmpty() && validPath &&
                 parts.take(2).joinToString("/").equals(s.repo, true) && parts.subList(2, 4) == listOf("actions", "runs"),
-        ) {
-            "Enter a run ID or GitHub Actions run URL for the configured repository"
-        }
-        require(parts.getOrNull(5) != "attempts") { "Attempt-specific URLs are not supported; use the run URL to select its latest attempt" }
+            R.string.actions_invalid_run,
+        )
+        requireActions(parts.getOrNull(5) != "attempts", R.string.actions_attempt_url)
         parts[4].takeIf { it.matches(Regex("[0-9]+")) }?.toLongOrNull()
     }
-    return requireNotNull(id?.takeIf { it > 0 }) { "Invalid GitHub Actions run ID" }
+    return id?.takeIf { it > 0 } ?: throw ActionsFailure(R.string.actions_invalid_run)
 }

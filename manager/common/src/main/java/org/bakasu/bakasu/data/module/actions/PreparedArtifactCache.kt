@@ -1,6 +1,8 @@
 package org.bakasu.bakasu.data.module.actions
 
 import java.io.File
+import org.bakasu.bakasu.R
+import org.bakasu.bakasu.domain.model.requireActions
 
 // Files without a reusable marker may still be referenced by a restored installation route.
 // Never select them for size-based eviction. In-process handoffs also survive age cleanup.
@@ -18,9 +20,9 @@ internal class PreparedArtifactCache(
 
     @Synchronized
     fun protect(file: File) {
-        check(file.isFile) { "Prepared CI update is missing; download it again" }
+        requireActions(file.isFile, R.string.actions_prepared_missing)
         val marker = marker(file)
-        check(!marker.exists() || marker.delete()) { "Unable to protect prepared CI update" }
+        requireActions(!marker.exists() || marker.delete(), R.string.actions_protect_failed)
         active += file.name
         touch(file)
     }

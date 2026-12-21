@@ -1,5 +1,10 @@
 package org.bakasu.bakasu.data.module.actions
 
+import androidx.annotation.StringRes
+import java.time.Instant
+import org.bakasu.bakasu.R
+import org.bakasu.bakasu.domain.model.ActionsFailure
+
 internal const val ACTIONS_PAGE_SIZE = 100
 internal const val ACTIONS_RUN_PAGES = 5
 internal const val ACTIONS_ARTIFACT_PAGES = 3
@@ -15,14 +20,12 @@ internal class RunInvestigations(private val limit: Int = ACTIONS_INVESTIGATIONS
     fun beforeRequest(runId: Long) {
         if (runId in investigated) return
         if (investigated.size >= limit) {
-            throw IncompleteActionsSearch(
-                "Search incomplete: $limit runs investigated; refresh to continue using cached results",
-            )
+            throw IncompleteActionsSearch(R.string.actions_search_limit, limit)
         }
         investigated += runId
     }
 }
-internal class IncompleteActionsSearch(message: String) : IllegalStateException(message)
+internal class IncompleteActionsSearch(@StringRes id: Int, limit: Int) : ActionsFailure(id, limit)
 internal fun newerRun(run: Long, attempt: Int, oldRun: Long, oldAttempt: Int) = run > oldRun || (run == oldRun && attempt > oldAttempt)
 private val nextRelation = Regex(";\\s*rel\\s*=\\s*\"next\"")
 internal fun hasNextPage(link: String?) = link.orEmpty().split(',').any(nextRelation::containsMatchIn)

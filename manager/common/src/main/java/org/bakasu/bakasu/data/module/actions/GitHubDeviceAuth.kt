@@ -3,6 +3,7 @@ package org.bakasu.bakasu.data.module.actions
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -17,6 +18,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.bakasu.bakasu.R
+import org.bakasu.bakasu.domain.model.ActionsFailure
+import org.bakasu.bakasu.domain.model.requireActions
 
 private const val MAX_AUTH_RESPONSE_BYTES = 64L * 1024
 private const val REFRESH_LEAD_MS = 120_000L
@@ -33,7 +37,7 @@ data class DeviceCodePrompt(
     override fun toString(): String = "DeviceCodePrompt(verificationUri=$verificationUri, expiresInSeconds=$expiresInSeconds, intervalSeconds=$intervalSeconds)"
 }
 
-internal class GitHubReauthRequired(message: String) : IllegalStateException(message)
+internal class GitHubReauthRequired : ActionsFailure(R.string.actions_reauth)
 
 internal data class GitHubCredential(
     val accessToken: String,
@@ -63,7 +67,7 @@ internal data class GitHubCredential(
             }
             val json = parseObject(trimmed)
             val access = json.text("access").trim()
-            require(access.isNotEmpty()) { "GitHub token storage is invalid; re-enter or remove it in Settings" }
+            requireActions(access.isNotEmpty(), R.string.actions_token_read_error)
             val refresh = json.text("refresh").trim().takeIf { it.isNotEmpty() }
             val expiresAt = (json["expiresAt"] as? JsonPrimitive)?.longOrNull
             val clientId = json.text("clientId").trim().takeIf { it.isNotEmpty() }
@@ -81,7 +85,7 @@ internal data class GitHubCredential(
 internal class GitHubDeviceAuth(
     httpClient: OkHttpClient,
     private val baseUrl: HttpUrl = "https://github.com/".toHttpUrl(),
-    private val delayMs: suspend (Long) -> Unit = { delay(it) },
+    private val delayMs: suspend (Long) -> Unit = { delay(it.milliseconds) },
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val nowNanos: () -> Long = System::nanoTime,
 ) {
@@ -95,13 +99,12 @@ internal class GitHubDeviceAuth(
         .callTimeout(30, TimeUnit.SECONDS)
         .build()
 
-    private suspend fun postForm(path: String, body: FormBody, operation: String): JsonObject {
+    private suspend fun postForm(path: String, body: FormBody): JsonObject {
         val url = baseUrl.newBuilder().addPathSegments(path).build()
         val req = Request.Builder()
             .url(url)
             .cacheControl(CacheControl.FORCE_NETWORK)
             .header("Accept", "application/json")
-            .header("User-Agent", "BakaSU")
             .post(body)
             .build()
         return try {
@@ -115,17 +118,17 @@ internal class GitHubDeviceAuth(
                         err.text("error_description").ifBlank { err.text("error") }
                     }.getOrDefault("")
                     if (detail.isNotBlank()) {
-                        error("$operation failed (${response.code}): $detail")
+                        throw ActionsFailure(R.string.actions_auth_detail, "HTTP ${response.code}, $detail")
                     }
-                    throw HttpError(response.code, operation)
+                    throw HttpError(response.code, url.host)
                 }
                 if (raw.isBlank()) {
-                    error("$operation: empty response")
+                    throw ActionsFailure(R.string.actions_invalid_response)
                 }
                 parseObject(raw)
             }
         } catch (e: IOException) {
-            throw IllegalStateException("$operation: network or response read failed", e)
+            throw ActionsFailure(R.string.actions_network, url.host, cause = e)
         }
     }
 
@@ -133,9 +136,7 @@ internal class GitHubDeviceAuth(
         val access = json.text("access_token").trim()
         if (access.isEmpty()) return null
         val tokenType = json.text("token_type").trim()
-        require(tokenType.isEmpty() || tokenType.equals("bearer", ignoreCase = true)) {
-            "GitHub returned an unsupported token type"
-        }
+        requireActions(tokenType.isEmpty() || tokenType.equals("bearer", ignoreCase = true), R.string.actions_invalid_response)
         val refresh = json.text("refresh_token").trim().takeIf { it.isNotEmpty() }
         val expiresIn = json.number("expires_in").takeIf { it > 0L }
         val expiresAt = expiresIn?.let { nowMs() + it * 1000L }
@@ -150,30 +151,27 @@ internal class GitHubDeviceAuth(
 
     suspend fun requestCode(clientId: String): DeviceCodePrompt {
         val id = clientId.trim()
-        require(id.isNotEmpty()) { "GitHub sign-in is not configured in this build" }
+        requireActions(id.isNotEmpty(), R.string.actions_auth_unavailable)
         val body = FormBody.Builder()
             .add("client_id", id)
             .build()
-        val json = postForm("login/device/code", body, "GitHub device code")
+        val json = postForm("login/device/code", body)
         val errorCode = json.text("error")
         if (errorCode.isNotBlank()) {
-            error(json.text("error_description").ifBlank { errorCode })
+            throw ActionsFailure(R.string.actions_auth_detail, json.text("error_description").ifBlank { errorCode })
         }
         val deviceCode = json.text("device_code")
         val userCode = json.text("user_code")
         val verificationUri = json.text("verification_uri")
         val parsedUri = verificationUri.toHttpUrlOrNull()
-        require(deviceCode.isNotBlank() && userCode.isNotBlank()) {
-            "GitHub returned an incomplete device sign-in response"
-        }
-        require(
+        requireActions(deviceCode.isNotBlank() && userCode.isNotBlank(), R.string.actions_invalid_response)
+        requireActions(
             parsedUri != null &&
                 parsedUri.isHttps &&
                 parsedUri.host.equals("github.com", ignoreCase = true) &&
                 parsedUri.port == 443,
-        ) {
-            "GitHub returned an invalid verification URL"
-        }
+            R.string.actions_invalid_url,
+        )
         val expiresIn = json.integer("expires_in", 900).coerceIn(60, 3600)
         return DeviceCodePrompt(
             deviceCode = deviceCode,
@@ -187,7 +185,7 @@ internal class GitHubDeviceAuth(
 
     suspend fun pollToken(clientId: String, prompt: DeviceCodePrompt): GitHubCredential {
         val id = clientId.trim()
-        require(id.isNotEmpty()) { "GitHub sign-in is not configured in this build" }
+        requireActions(id.isNotEmpty(), R.string.actions_auth_unavailable)
         val deadlineNanos = prompt.expiresAtNanos ?: (nowNanos() + TimeUnit.SECONDS.toNanos(prompt.expiresInSeconds.toLong()))
         var intervalSeconds = prompt.intervalSeconds.coerceAtLeast(5)
         var transientErrors = 0
@@ -203,7 +201,7 @@ internal class GitHubDeviceAuth(
                 .add("grant_type", "urn:ietf:params:oauth:grant-type:device_code")
                 .build()
             val json = try {
-                postForm("login/oauth/access_token", body, "GitHub sign-in").also {
+                postForm("login/oauth/access_token", body).also {
                     transientErrors = 0
                 }
             } catch (e: IllegalStateException) {
@@ -221,35 +219,35 @@ internal class GitHubDeviceAuth(
                     intervalSeconds = nextInterval.coerceAtLeast(intervalSeconds + 5)
                 }
 
-                "expired_token" -> error("GitHub sign-in code expired; try again")
+                "expired_token" -> throw ActionsFailure(R.string.actions_code_expired)
 
-                "access_denied" -> error("GitHub sign-in was canceled")
+                "access_denied" -> throw ActionsFailure(R.string.actions_auth_canceled)
 
-                else -> error(json.text("error_description").ifBlank { err.ifBlank { "GitHub sign-in failed" } })
+                else -> throw ActionsFailure(R.string.actions_auth_detail, json.text("error_description").ifBlank { err.ifBlank { "OAuth" } })
             }
         }
-        error("GitHub sign-in timed out; try again")
+        throw ActionsFailure(R.string.actions_auth_timeout)
     }
 
     suspend fun refreshToken(credential: GitHubCredential): GitHubCredential {
         val id = credential.clientId?.trim().orEmpty()
         val refresh = credential.refreshToken?.trim().orEmpty()
         if (id.isEmpty() || refresh.isEmpty()) {
-            throw GitHubReauthRequired("GitHub sign-in expired; sign in again in Settings")
+            throw GitHubReauthRequired()
         }
         val body = FormBody.Builder()
             .add("client_id", id)
             .add("grant_type", "refresh_token")
             .add("refresh_token", refresh)
             .build()
-        val json = postForm("login/oauth/access_token", body, "GitHub token refresh")
+        val json = postForm("login/oauth/access_token", body)
         parseTokenResponse(json, id)?.let { return it }
-        when (val err = json.text("error")) {
+        when (json.text("error")) {
             "bad_refresh_token", "invalid_grant", "expired_token", "incorrect_client_credentials" -> {
-                throw GitHubReauthRequired("GitHub sign-in expired; sign in again in Settings")
+                throw GitHubReauthRequired()
             }
 
-            else -> error(json.text("error_description").ifBlank { err.ifBlank { "GitHub token refresh failed" } })
+            else -> throw ActionsFailure(R.string.actions_refresh_failed)
         }
     }
 }

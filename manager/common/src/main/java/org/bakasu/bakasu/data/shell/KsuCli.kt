@@ -26,6 +26,7 @@ import org.bakasu.bakasu.data.module.registry.DownloadVerificationException
 import org.bakasu.bakasu.data.module.registry.RegistryDownloadStore
 import org.bakasu.bakasu.data.module.registry.copyForInstall
 import org.bakasu.bakasu.domain.model.LkmSelection
+import org.bakasu.bakasu.domain.model.requireActions
 import org.bakasu.bakasu.parseKmi
 import org.json.JSONArray
 import org.json.JSONObject
@@ -216,7 +217,7 @@ class KsuCliRepository(context: Context) {
         val result = shell.newJob()
             .add("${getKsuDaemonPath()} module list").to(ArrayList(), null).exec()
         val out = result.out.joinToString("\n")
-        if (requireSuccess) check(result.isSuccess && out.isNotBlank()) { "Unable to list installed modules" }
+        if (requireSuccess) requireActions(result.isSuccess && out.isNotBlank(), R.string.actions_list_failed)
         return out.ifBlank { "[]" }
     }
 

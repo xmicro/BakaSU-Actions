@@ -7,11 +7,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import org.bakasu.bakasu.BuildConfig
+import org.bakasu.bakasu.R
 import org.bakasu.bakasu.data.network.HttpClientProvider
 import org.bakasu.bakasu.domain.model.ActionsArtifact
 import org.bakasu.bakasu.domain.model.ActionsSource
 import org.bakasu.bakasu.domain.model.InstalledModule
 import org.bakasu.bakasu.domain.model.ModuleUpdateMetadata
+import org.bakasu.bakasu.domain.model.requireActions
 
 internal val actionsJson = Json {
     ignoreUnknownKeys = true
@@ -57,14 +59,14 @@ class ActionsUpdates(app: Application, private val httpClient: HttpClientProvide
             null
         }
         if (previous == null || !source.sameStream(previous)) edit.remove("installed:$id")
-        check(edit.commit()) { "Unable to save update source" }
+        requireActions(edit.commit(), R.string.actions_save_failed)
     }
 
     private fun installed(id: String): StoredBuild? = prefs.getString("installed:$id", null)?.let { runCatching { actionsJson.decodeFromString<StoredBuild>(it) }.getOrNull() }
     private fun saveBaseline(id: String, value: String?) {
         val edit = prefs.edit()
         if (value == null) edit.remove("installed:$id") else edit.putString("installed:$id", value)
-        check(edit.commit()) { "Unable to save installed CI build" }
+        requireActions(edit.commit(), R.string.actions_tracking_failed)
     }
 
     // Actual removal, not a reversible pending-uninstall flag.
@@ -82,7 +84,7 @@ class ActionsUpdates(app: Application, private val httpClient: HttpClientProvide
         val s = source(module.id)
         if (s.mode != "actions" || module.update || module.remove) return@withContext null
         val a = ActionsUpdateFinder(api.session()).newest(module, s, installed(module.id)) ?: return@withContext null
-        check(source(module.id) == s) { "Update source changed; refresh" }
+        requireActions(source(module.id) == s, R.string.actions_state_changed)
         // All checks are metadata-only, including the first. Real module version is read on Update.
         ModuleUpdateMetadata(
             zipUrl = "",
@@ -97,15 +99,15 @@ class ActionsUpdates(app: Application, private val httpClient: HttpClientProvide
     data class BuildSelection(val source: ActionsSource, val recent: RecentRun? = null, val input: String = "")
 
     suspend fun recentRuns(moduleId: String, s: ActionsSource): List<RecentRun> = withContext(Dispatchers.IO) {
-        check(s.mode == "actions" && source(moduleId) == s) { "Update source changed; refresh" }
-        ActionsUpdateFinder(api.session()).recent(s).also { check(source(moduleId) == s) { "Update source changed; refresh" } }
+        requireActions(s.mode == "actions" && source(moduleId) == s, R.string.actions_state_changed)
+        ActionsUpdateFinder(api.session()).recent(s).also { requireActions(source(moduleId) == s, R.string.actions_state_changed) }
     }
 
     suspend fun selectBuild(module: InstalledModule, selection: BuildSelection): ActionsArtifact = withContext(Dispatchers.IO) {
         val s = selection.source
-        check(s.mode == "actions" && !module.remove && !module.update && source(module.id) == s) { "Update source or module state changed; refresh" }
+        requireActions(s.mode == "actions" && !module.remove && !module.update && source(module.id) == s, R.string.actions_state_changed)
         ActionsUpdateFinder(api.session()).select(s, selection.recent, selection.input).also {
-            check(source(module.id) == s) { "Update source changed; refresh" }
+            requireActions(source(module.id) == s, R.string.actions_state_changed)
         }
     }
 

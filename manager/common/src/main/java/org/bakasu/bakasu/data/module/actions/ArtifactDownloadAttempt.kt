@@ -5,35 +5,45 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
+import org.bakasu.bakasu.R
+import org.bakasu.bakasu.domain.model.ActionsFailure
+import org.bakasu.bakasu.domain.model.ActionsMessage
 
-internal fun artifactDownloadReason(error: Exception): String = when (error) {
-    is HttpError -> "HTTP ${error.code}"
-    is RateLimited -> error.message ?: "GitHub rate limit"
-    is SocketTimeoutException -> "connection or read timed out"
-    is UnknownHostException -> "DNS lookup failed"
-    is SSLException -> "TLS connection failed"
-    is IOException -> "I/O failure"
-    else -> "Download failed"
+internal fun artifactDownloadReason(error: Exception): ActionsMessage = when (error) {
+    is HttpError -> ActionsMessage(R.string.actions_http_status, listOf(error.code))
+    is RateLimited -> error.reason
+    is SocketTimeoutException -> ActionsMessage(R.string.actions_timeout)
+    is UnknownHostException -> ActionsMessage(R.string.actions_dns)
+    is SSLException -> ActionsMessage(R.string.actions_tls)
+    is IOException -> ActionsMessage(R.string.actions_io)
+    else -> ActionsMessage(R.string.actions_download_error)
 }
 
 internal class ArtifactDownloadAttempt {
     var usedNightly = false
     var githubFailure: IllegalStateException? = null
 
-    fun failure(error: Exception, detail: String? = null): IllegalStateException {
+    private fun failure(error: Exception, recheck: Exception? = null, retry: Boolean = false, unconfirmed: Boolean = false): ActionsFailure {
         val prior = githubFailure
-        val message = buildString {
-            if (prior != null) append("GitHub download failed (${artifactDownloadReason(prior)}); ")
-            append(if (usedNightly) "nightly.link" else "GitHub")
-            append(" download failed (${artifactDownloadReason(error)})")
-            if (detail != null) {
-                append("; ").append(detail)
-            } else if (usedNightly && prior == null) {
-                append("; add a GitHub token in Settings to try downloading directly")
-            }
+        val reason = artifactDownloadReason(error)
+        var message = if (prior != null) {
+            ActionsMessage(R.string.actions_download_both, listOf(artifactDownloadReason(prior), reason))
+        } else {
+            ActionsMessage(R.string.actions_download_from, listOf(if (usedNightly) "nightly.link" else "GitHub", reason))
         }
-        return IllegalStateException(message, error).apply {
+        if (recheck != null) {
+            val cause = recheck.cause as? IOException ?: recheck
+            message = ActionsMessage(R.string.actions_recheck_failed, listOf(message, artifactDownloadReason(cause)))
+        }
+        message = when {
+            unconfirmed -> ActionsMessage(R.string.actions_unconfirmed, listOf(message))
+            retry -> ActionsMessage(R.string.actions_try_another, listOf(message))
+            usedNightly && prior == null && recheck == null -> ActionsMessage(R.string.actions_try_direct, listOf(message))
+            else -> message
+        }
+        return ActionsFailure(message, cause = error).apply {
             if (prior != null) addSuppressed(prior)
+            if (recheck != null) addSuppressed(recheck)
         }
     }
 
@@ -47,39 +57,30 @@ internal class ArtifactDownloadAttempt {
         // A nightly.link 410 is not proof that GitHub's artifact has expired.
         if (e.code != 404 && !(usedNightly && e.code == 410)) {
             if (usedNightly) throw failure(e)
-            if (e.code == 410) throw failure(e, "refresh or select another build")
+            if (e.code == 410) throw failure(e, retry = true)
             throw e
         }
         val current = try {
             revalidate()
         } catch (missing: HttpError) {
-            throw failure(e, "GitHub artifact revalidation failed (${artifactDownloadReason(missing)}); refresh or select another build").apply {
-                addSuppressed(missing)
-            }
+            throw failure(e, recheck = missing, retry = true)
         } catch (limited: RateLimited) {
-            throw failure(e, "GitHub artifact revalidation failed (${artifactDownloadReason(limited)})").apply {
-                addSuppressed(limited)
-            }
+            throw failure(e, recheck = limited)
         } catch (network: IOException) {
-            throw failure(e, "GitHub artifact revalidation failed (${artifactDownloadReason(network)})").apply {
-                addSuppressed(network)
-            }
+            throw failure(e, recheck = network)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (wrapped: IllegalStateException) {
-            // Metadata transport wraps IOException; do not intercept unrelated errors or cancellation.
-            val network = wrapped.cause as? IOException ?: throw wrapped
-            throw failure(e, "GitHub artifact revalidation failed (${artifactDownloadReason(network)})").apply {
-                addSuppressed(wrapped)
-            }
+            if (wrapped.cause !is IOException) throw wrapped
+            throw failure(e, recheck = wrapped)
         }
-        if (!current) throw failure(e, "GitHub did not confirm the same active artifact; refresh or select another build")
+        if (!current) throw failure(e, unconfirmed = true)
         beforeRetry()
         try {
             download()
         } catch (again: HttpError) {
             if (usedNightly) throw failure(again)
-            if (again.code == 404 || again.code == 410) throw failure(again, "refresh or select another build")
+            if (again.code == 404 || again.code == 410) throw failure(again, retry = true)
             throw again
         } catch (network: IOException) {
             throw failure(network)

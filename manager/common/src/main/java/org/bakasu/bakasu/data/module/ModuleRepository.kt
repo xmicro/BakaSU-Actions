@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.bakasu.bakasu.R
 import org.bakasu.bakasu.data.module.actions.ActionsUpdates
 import org.bakasu.bakasu.data.network.LocalNetworkPermissionRequiredException
 import org.bakasu.bakasu.data.network.NetworkRequestRepository
@@ -23,6 +24,7 @@ import org.bakasu.bakasu.domain.model.InstalledModulesState
 import org.bakasu.bakasu.domain.model.ManagerDevice
 import org.bakasu.bakasu.domain.model.MetaModuleStatus
 import org.bakasu.bakasu.domain.model.ModuleUpdateMetadata
+import org.bakasu.bakasu.domain.model.actionsMessage
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -52,7 +54,7 @@ class ModuleRepository(
                 val actionsChecks = mutableSetOf<String>()
                 val modules = parsed.map { module ->
                     val source = runCatching { actionsUpdates.source(module.id) }.getOrElse {
-                        return@map module.copy(actionsUpdateError = it.message)
+                        return@map module.copy(actionsUpdateError = it.actionsMessage(R.string.actions_source_read_error))
                     }
                     if (source.mode == "disabled") return@map module
                     if (source.mode == "actions") {
@@ -113,7 +115,7 @@ class ModuleRepository(
                             val result = updateResults[module.dirId] ?: return@map module
                             when {
                                 result.isSuccess -> module.copy(moduleUpdate = result.getOrNull())
-                                module.dirId in actionsChecks -> module.copy(actionsUpdateError = result.exceptionOrNull()?.message)
+                                module.dirId in actionsChecks -> module.copy(actionsUpdateError = result.exceptionOrNull()?.actionsMessage(R.string.actions_update_failed))
                                 else -> module
                             }
                         },

@@ -1,11 +1,18 @@
 package org.bakasu.bakasu.data.module.actions
 
 import java.net.SocketTimeoutException
+import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import org.bakasu.bakasu.R
+import org.bakasu.bakasu.domain.model.ActionsFailure
+import org.bakasu.bakasu.domain.model.ActionsMessage
 import org.junit.Test
 
 class ArtifactDownloadAttemptTest {
+    private fun http(code: Int) = ActionsMessage(R.string.actions_http_status, listOf(code))
+    private fun from(host: String, code: Int) = ActionsMessage(R.string.actions_download_from, listOf(host, http(code)))
+
     @Test
     fun nightly410RevalidatesAndRetries() = runBlocking {
         val attempt = ArtifactDownloadAttempt()
@@ -38,7 +45,7 @@ class ArtifactDownloadAttemptTest {
                 beforeRetry = { error("Unexpected retry") },
             )
         }.exceptionOrNull()
-        check(error?.message == "GitHub download failed (HTTP 410); refresh or select another build")
+        check((error as? ActionsFailure)?.reason == ActionsMessage(R.string.actions_try_another, listOf(from("GitHub", 410))))
     }
 
     @Test
@@ -58,13 +65,13 @@ class ArtifactDownloadAttemptTest {
                 )
             }.exceptionOrNull()
             check(downloads == 2)
-            check(error?.message == "nightly.link download failed (HTTP $code); add a GitHub token in Settings to try downloading directly")
+            check((error as? ActionsFailure)?.reason == ActionsMessage(R.string.actions_try_direct, listOf(from("nightly.link", code))))
         }
     }
 
     @Test
     fun authenticatedFallbackReportsBothFailures() = runBlocking {
-        for (prior in listOf(HttpError(403, "GitHub"), RateLimited("GitHub primary rate limit; retry after tomorrow"))) {
+        for (prior in listOf(HttpError(403, "GitHub"), RateLimited(RateKind.PRIMARY, Instant.EPOCH))) {
             val attempt = ArtifactDownloadAttempt()
             val error = runCatching {
                 attempt.run<Unit>(
@@ -77,7 +84,7 @@ class ArtifactDownloadAttemptTest {
                     beforeRetry = {},
                 )
             }.exceptionOrNull()
-            check(error?.message == "GitHub download failed (${artifactDownloadReason(prior)}); nightly.link download failed (HTTP 404)")
+            check((error as? ActionsFailure)?.reason == ActionsMessage(R.string.actions_download_both, listOf(artifactDownloadReason(prior), http(404))))
             check(checkNotNull(error).suppressedExceptions.contains(prior))
         }
     }
@@ -101,7 +108,7 @@ class ArtifactDownloadAttemptTest {
                 )
             }.exceptionOrNull()
             check(downloads == if (retry) 2 else 1)
-            check(error?.message == "GitHub download failed (HTTP 403); nightly.link download failed (connection or read timed out)")
+            check((error as? ActionsFailure)?.reason == ActionsMessage(R.string.actions_download_both, listOf(http(403), ActionsMessage(R.string.actions_timeout))))
             check(checkNotNull(error).suppressedExceptions.contains(prior))
         }
     }
@@ -136,7 +143,7 @@ class ArtifactDownloadAttemptTest {
                 beforeRetry = { error("Unexpected retry") },
             )
         }.exceptionOrNull()
-        check(error?.message == "nightly.link download failed (HTTP 404); GitHub artifact revalidation failed (connection or read timed out)")
+        check((error as? ActionsFailure)?.reason == ActionsMessage(R.string.actions_recheck_failed, listOf(from("nightly.link", 404), ActionsMessage(R.string.actions_timeout))))
     }
 
     @Test
@@ -152,7 +159,7 @@ class ArtifactDownloadAttemptTest {
                 beforeRetry = { error("Unexpected retry") },
             )
         }.exceptionOrNull()
-        check(error?.message == "nightly.link download failed (HTTP 410); GitHub did not confirm the same active artifact; refresh or select another build")
+        check((error as? ActionsFailure)?.reason == ActionsMessage(R.string.actions_unconfirmed, listOf(from("nightly.link", 410))))
     }
 
     @Test
@@ -165,10 +172,18 @@ class ArtifactDownloadAttemptTest {
                     attempt.usedNightly = true
                     throw HttpError(410, "nightly.link")
                 },
-                revalidate = { throw RateLimited("GitHub primary rate limit; retry after tomorrow") },
+                revalidate = { throw RateLimited(RateKind.PRIMARY, Instant.EPOCH) },
                 beforeRetry = { error("Unexpected retry") },
             )
         }.exceptionOrNull()
-        check(error?.message == "GitHub download failed (HTTP 403); nightly.link download failed (HTTP 410); GitHub artifact revalidation failed (GitHub primary rate limit; retry after tomorrow)")
+        check(
+            (error as? ActionsFailure)?.reason == ActionsMessage(
+                R.string.actions_recheck_failed,
+                listOf(
+                    ActionsMessage(R.string.actions_download_both, listOf(http(403), http(410))),
+                    ActionsMessage(R.string.actions_rate_primary, listOf(Instant.EPOCH.toString())),
+                ),
+            ),
+        )
     }
 }

@@ -6,6 +6,8 @@ import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
+import org.bakasu.bakasu.R
+import org.bakasu.bakasu.domain.model.ActionsFailure
 import org.junit.Test
 
 class GitHubDeviceAuthTest {
@@ -84,9 +86,9 @@ class GitHubDeviceAuthTest {
                 intervalSeconds = 5,
             )
             val denied = runCatching { auth.pollToken("Iv23liTestClientId", prompt) }.exceptionOrNull()
-            check(denied?.message?.contains("canceled") == true)
+            check((denied as? ActionsFailure)?.reason?.id == R.string.actions_auth_canceled)
             val expired = runCatching { auth.pollToken("Iv23liTestClientId", prompt) }.exceptionOrNull()
-            check(expired?.message?.contains("expired") == true)
+            check((expired as? ActionsFailure)?.reason?.id == R.string.actions_code_expired)
         }
     }
 
@@ -100,7 +102,7 @@ class GitHubDeviceAuthTest {
             )
             val auth = GitHubDeviceAuth(OkHttpClient(), baseUrl = server.url("/"), delayMs = {})
             val error = runCatching { auth.requestCode("Iv23liTestClientId") }.exceptionOrNull()
-            check(error?.message?.contains("invalid verification URL") == true)
+            check((error as? ActionsFailure)?.reason?.id == R.string.actions_invalid_url)
         }
     }
 

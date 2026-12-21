@@ -43,6 +43,7 @@ import org.bakasu.bakasu.data.module.actions.ActionsUpdates
 import org.bakasu.bakasu.data.module.actions.DeviceCodePrompt
 import org.bakasu.bakasu.domain.model.ActionsSource
 import org.bakasu.bakasu.domain.model.actionsEvents
+import org.bakasu.bakasu.domain.model.actionsMessage
 import org.bakasu.bakasu.domain.model.unsupportedActionsEvents
 import org.bakasu.bakasu.domain.usecase.ConfigureActionsSourceUseCase
 import org.bakasu.bakasu.domain.usecase.ManageGitHubLoginUseCase
@@ -101,7 +102,7 @@ fun ActionsSourceDialog(moduleId: String, updateJson: String, onDismiss: () -> U
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (source.repo.equals(snapshot.repo, ignoreCase = true)) message = e.message ?: resources.getString(R.string.actions_discovery_error)
+                if (source.repo.equals(snapshot.repo, ignoreCase = true)) message = e.actionsMessage(R.string.actions_discovery_error).resolve(resources)
             } finally {
                 busy = false
             }
@@ -192,7 +193,7 @@ fun ActionsSourceDialog(moduleId: String, updateJson: String, onDismiss: () -> U
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        message = e.message ?: resources.getString(R.string.actions_config_error)
+                        message = e.actionsMessage(R.string.actions_config_error).resolve(resources)
                     } finally {
                         busy = false
                     }
@@ -253,7 +254,7 @@ fun ActionsTokenDialog(onDismiss: () -> Unit) {
                 throw e
             } catch (e: Exception) {
                 devicePrompt = null
-                message = e.message ?: resources.getString(R.string.actions_token_sign_in_error)
+                message = e.actionsMessage(R.string.actions_token_sign_in_error).resolve(resources)
             } finally {
                 busy = false
                 authJob = null
@@ -312,7 +313,7 @@ fun ActionsTokenDialog(onDismiss: () -> Unit) {
                             onClick = {
                                 val copied = runCatching {
                                     val clipboard = context.getSystemService(ClipboardManager::class.java)
-                                    clipboard?.setPrimaryClip(ClipData.newPlainText("GitHub device code", prompt.userCode))
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText(resources.getString(R.string.actions_device_code), prompt.userCode))
                                     clipboard != null
                                 }.getOrDefault(false)
                                 val opened = runCatching { uriHandler.openUri(prompt.verificationUri) }.isSuccess
@@ -384,7 +385,7 @@ fun ActionsBuildDialog(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            message = e.message ?: resources.getString(R.string.actions_runs_error)
+            message = e.actionsMessage(R.string.actions_runs_error).resolve(resources)
         } finally {
             loading = false
         }

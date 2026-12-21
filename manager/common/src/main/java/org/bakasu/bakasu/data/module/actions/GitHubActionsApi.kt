@@ -29,7 +29,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import org.bakasu.bakasu.R
 import org.bakasu.bakasu.data.network.HttpClientProvider
+import org.bakasu.bakasu.domain.model.ActionsFailure
+import org.bakasu.bakasu.domain.model.requireActions
 
 internal fun url(repo: String, vararg path: String): HttpUrl = "https://api.github.com/".toHttpUrl().newBuilder()
     .addPathSegment("repos").apply {
@@ -37,17 +40,24 @@ internal fun url(repo: String, vararg path: String): HttpUrl = "https://api.gith
         path.forEach { addPathSegment(it) }
     }.build()
 
-internal class RateLimited(message: String) : IllegalStateException(message)
+internal class RateLimited(kind: RateKind, retryAt: Instant) :
+    ActionsFailure(
+        if (kind == RateKind.PRIMARY) R.string.actions_rate_primary else R.string.actions_rate_secondary,
+        retryAt.toString(),
+    )
+
 internal class HttpError(val code: Int, operation: String) :
-    IllegalStateException(
+    ActionsFailure(
         when (code) {
-            401 -> "$operation: authentication failed; check GitHub token"
-            403 -> "$operation: permission denied (HTTP 403)"
-            404 -> "$operation: resource missing or inaccessible (HTTP 404)"
-            410 -> "$operation: resource no longer available (HTTP 410)"
-            in 500..599 -> "$operation: server error (HTTP $code)"
-            else -> "$operation: HTTP $code"
+            401 -> R.string.actions_http_auth
+            403 -> R.string.actions_http_forbidden
+            404 -> R.string.actions_http_missing
+            410 -> R.string.actions_http_gone
+            in 500..599 -> R.string.actions_http_server
+            else -> R.string.actions_http_error
         },
+        operation,
+        code,
     )
 
 internal suspend fun <T> OkHttpClient.executeCancellable(req: Request, read: (Response) -> T): T = suspendCancellableCoroutine { continuation ->
@@ -124,7 +134,7 @@ internal class GitHubActionsApi(private val app: Application, private val upstre
             String(doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8)
         }
     } catch (e: Exception) {
-        throw IllegalStateException("GitHub token cannot be read; re-enter or remove it in Settings", e)
+        throw ActionsFailure(R.string.actions_token_read_error, cause = e)
     }
 
     private fun storeToken(raw: String) {
@@ -143,7 +153,7 @@ internal class GitHubActionsApi(private val app: Application, private val upstre
         if (tokenFile.isFile) {
             val raw = tokenFile.readText()
             val namespace = raw.substringBefore('\n')
-            require('\n' in raw && namespace.matches(Regex("[a-fA-F0-9-]{36}"))) { "GitHub token storage is invalid; re-enter or remove it in Settings" }
+            requireActions('\n' in raw && namespace.matches(Regex("[a-fA-F0-9-]{36}")), R.string.actions_token_read_error)
             return namespace to raw.substringAfter('\n', "").takeIf { it.isNotEmpty() }
         }
         return "anonymous" to null
@@ -224,7 +234,7 @@ internal class GitHubActionsApi(private val app: Application, private val upstre
         @Volatile private var blockedKind = RateKind.PRIMARY
         private var backoff = MINUTE
         override fun ensureCurrent() {
-            check(generation == version) { "GitHub token changed; refresh" }
+            requireActions(generation == version, R.string.actions_token_changed)
         }
 
         // Callers hold networkGate, serializing refresh-token rotation across requests.
@@ -255,7 +265,7 @@ internal class GitHubActionsApi(private val app: Application, private val upstre
                     if (includeAuth) credential?.let { header("Authorization", "Bearer $it") }
                 }
             }
-        private fun rateError() = RateLimited("GitHub ${blockedKind.name.lowercase()} rate limit; retry after ${Instant.ofEpochMilli(blockedUntil)}")
+        private fun rateError() = RateLimited(blockedKind, Instant.ofEpochMilli(blockedUntil))
 
         @Synchronized private fun limits(response: okhttp3.Response): Boolean {
             val kind = rateKind(
@@ -339,7 +349,7 @@ internal class GitHubActionsApi(private val app: Application, private val upstre
                 beforeRequest?.invoke()
                 if (u.host == "api.github.com") ensureFreshToken(forceRefresh = false)
                 val now = System.currentTimeMillis()
-                val operation = "GitHub /" + u.pathSegments.drop(3).joinToString("/").ifEmpty { "repository" }
+                val operation = u.host + u.encodedPath
                 suspend fun executeOnce(): ActionsResponse? {
                     val req = request(u).apply { if (!force && old?.status == 200) old.etag?.let { header("If-None-Match", it) } }.build()
                     return try {
@@ -364,7 +374,7 @@ internal class GitHubActionsApi(private val app: Application, private val upstre
                             }
                         }
                     } catch (e: IOException) {
-                        throw IllegalStateException("$operation: network or response read failed", e)
+                        throw ActionsFailure(R.string.actions_network, operation, cause = e)
                     }
                 }
                 val result = executeOnce() ?: run {

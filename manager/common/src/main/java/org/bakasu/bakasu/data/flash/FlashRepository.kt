@@ -19,9 +19,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.bakasu.bakasu.R
 import org.bakasu.bakasu.data.file.ModuleFileRepository
 import org.bakasu.bakasu.data.module.actions.ActionsUpdates
 import org.bakasu.bakasu.data.shell.KsuCliRepository
+import org.bakasu.bakasu.domain.model.ActionsFailure
 import org.bakasu.bakasu.domain.model.FlashOperation
 import org.bakasu.bakasu.domain.model.FlashOperationUpdate
 import org.bakasu.bakasu.domain.model.FlashProgress
@@ -145,7 +147,7 @@ class FlashRepository(
                                 { showReboot, code ->
                                     if (code == 0) {
                                         runCatching { actionsUpdates.recordFlash(uri, moduleId) }.onFailure {
-                                            onStderr("CI build tracking could not be saved; installation itself succeeded")
+                                            onStderr(application.getString(R.string.actions_tracking_failed))
                                         }
                                     }
                                     onFinish(showReboot, code)
@@ -172,7 +174,8 @@ class FlashRepository(
                 }
             }
         } catch (error: Throwable) {
-            trySend(FlashOperationUpdate.ErrorOutput(error.message.orEmpty()))
+            val message = if (error is ActionsFailure) error.reason.resolve(application.resources) else error.message.orEmpty()
+            trySend(FlashOperationUpdate.ErrorOutput(message))
             trySend(FlashOperationUpdate.Completed(showReboot = false, code = -1))
         } finally {
             close()

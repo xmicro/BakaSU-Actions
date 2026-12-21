@@ -2,6 +2,7 @@ package org.bakasu.bakasu.domain.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import org.bakasu.bakasu.R
 
 val actionsEvents = listOf("push", "workflow_dispatch", "schedule", "workflow_run", "repository_dispatch")
 val unsupportedActionsEvents = setOf("pull_request", "pull_request_target", "release")
@@ -22,10 +23,10 @@ data class ActionsSource(
     fun validate() {
         require(mode in setOf("default", "actions", "disabled"))
         if (mode != "actions") return
-        require(repo.matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")) && repo.split('/').none { it == "." || it == ".." }) { "Use owner/repository" }
-        require(workflow.matches(Regex("[A-Za-z0-9_.-]+")) && workflow !in setOf(".", "..")) { "Enter workflow filename or ID" }
-        require(ref.isNotBlank() && ref.length <= 256 && artifact.isNotBlank() && artifact.length <= 256 && inner.length <= 256) { "Reference and artifact pattern are required" }
-        require(events.isNotEmpty() && events.none { it in unsupportedActionsEvents } && events.all { it.matches(Regex("[a-z_]+")) }) { "Select at least one event" }
+        requireActions(repo.matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")) && repo.split('/').none { it == "." || it == ".." }, R.string.actions_repo_invalid)
+        requireActions(workflow.matches(Regex("[A-Za-z0-9_.-]+")) && workflow !in setOf(".", ".."), R.string.actions_workflow_invalid)
+        requireActions(ref.isNotBlank() && ref.length <= 256 && artifact.isNotBlank() && artifact.length <= 256 && inner.length <= 256, R.string.actions_pattern_required)
+        requireActions(events.isNotEmpty() && events.none { it in unsupportedActionsEvents } && events.all { it.matches(Regex("[a-z_]+")) }, R.string.actions_events_required)
     }
 }
 
