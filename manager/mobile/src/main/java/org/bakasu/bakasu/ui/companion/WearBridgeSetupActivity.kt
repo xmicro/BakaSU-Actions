@@ -57,6 +57,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import org.bakasu.bakasu.R
+import org.bakasu.bakasu.data.companion.VmTransport
 import org.bakasu.bakasu.domain.model.BridgeFailure
 import org.bakasu.bakasu.domain.model.BridgePeer
 import org.bakasu.bakasu.ui.ManagerActivity
@@ -125,7 +126,7 @@ fun PhoneBridgeSettings(onBack: () -> Unit) {
         requestingPermissions = false
     }
     val receiverTitle = stringResource(R.string.wear_bridge_receiver)
-    val receiverMessage = stringResource(R.string.wear_bridge_phone_help)
+    val receiverMessage = if (VmTransport.enabled) "Receive requests from your local Wear OS virtual machine. Check both codes before approving." else stringResource(R.string.wear_bridge_phone_help)
     suspend fun confirmEnableReceiver() {
         if (confirm.awaitConfirm(receiverTitle, receiverMessage) != ConfirmResult.Confirmed) return
         val requested = buildList {
@@ -277,7 +278,7 @@ fun PhoneBridgeSettings(onBack: () -> Unit) {
                     WatchSetting.Empty -> SettingsBaseWidget(
                         icon = Icons.TwoTone.Watch,
                         title = stringResource(R.string.wear_bridge_no_watch),
-                        description = stringResource(R.string.wear_bridge_connect_steps),
+                        description = if (VmTransport.enabled) "Start the local watch launcher. Send a link request from BakaSU Local on the watch and compare both codes." else stringResource(R.string.wear_bridge_connect_steps),
                     )
 
                     WatchSetting.Device -> SettingsBaseWidget(icon = Icons.TwoTone.Watch, title = peer?.name.orEmpty(), description = status)

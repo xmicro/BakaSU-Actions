@@ -237,7 +237,7 @@ class CompanionBridgeRepository(
 
     @Volatile
     internal var wifiDirectTcpServerOpener: ((InetAddress) -> Pair<Int, Int>?)? = null
-    private val companionManager = if (!isWatch && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+    private val companionManager = if (!VmTransport.enabled && !isWatch && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
         application.packageManager.hasSystemFeature(PackageManager.FEATURE_COMPANION_DEVICE_SETUP)
     ) {
         application.getSystemService(CompanionDeviceManager::class.java)
@@ -378,7 +378,7 @@ class CompanionBridgeRepository(
     val needsReceiverSetup get() = preferences.bridge.value.enabled == null
 
     fun setEnabled(enabled: Boolean) {
-        if (enabled) adapter()
+        if (enabled && !VmTransport.enabled) adapter()
         preferences.bridge.update { it.copy(enabled = enabled) }
         refresh()
         if (enabled) startServer() else stopServer()
@@ -403,7 +403,7 @@ class CompanionBridgeRepository(
     }
 
     internal fun startServer() {
-        adapter()
+        if (!VmTransport.enabled) adapter()
         ContextCompat.startForegroundService(application, Intent(application, CompanionBridgeService::class.java))
     }
 
@@ -562,6 +562,11 @@ class CompanionBridgeRepository(
     }
 
     private suspend fun sendToPhone(request: OutgoingHandoff) {
+        if (VmTransport.enabled) {
+            mutableTransfer.value = BridgeTransfer(BridgeStage.CONNECTING)
+            if (tryHandoff(BridgePeer(VmTransport.ADDRESS, "Local phone"), request, 5000L)) return
+            throw BridgeException(BridgeFailure.CONNECTION)
+        }
         val devices = bondedDevices().map(::phoneCandidate)
         val remembered = state.value.peer?.address
         val phones = devices.filter { it.peer.address.equals(remembered, true) || it.phone != false }
@@ -615,7 +620,7 @@ class CompanionBridgeRepository(
             request.sessionToken = token
             startServer()
             if (withTimeoutOrNull(10.seconds) { listening.first { it } } == null) throw BridgeException(BridgeFailure.CONNECTION)
-            readyMessage = tryUpgradeWifiDirect(connection)
+            if (!VmTransport.enabled) readyMessage = tryUpgradeWifiDirect(connection)
         }
         exchangeHandoff(
             sendReady = { connection.output.writeMessage(readyMessage) },
@@ -650,7 +655,12 @@ class CompanionBridgeRepository(
     }
 
     private fun createSocket(address: String, uuid: UUID): BridgeSocket = try {
-        BluetoothBridgeSocket(adapter().getRemoteDevice(address).createRfcommSocketToServiceRecord(uuid))
+        if (VmTransport.enabled) {
+            check(address == VmTransport.ADDRESS)
+            VmTransport.open(isWatch, uuid == SPAWN_UUID)
+        } else {
+            BluetoothBridgeSocket(adapter().getRemoteDevice(address).createRfcommSocketToServiceRecord(uuid))
+        }
     } catch (error: SecurityException) {
         throw BridgeException(BridgeFailure.PERMISSION, error)
     }
@@ -665,7 +675,7 @@ class CompanionBridgeRepository(
 
     internal fun connect(address: String, operation: BridgeOperation): BridgeConnection {
         val key = savedSecret(address) ?: throw BridgeException(BridgeFailure.SETUP_REQUIRED)
-        connectWifiDirect(address, operation, key)?.let { return it }
+        if (!VmTransport.enabled) connectWifiDirect(address, operation, key)?.let { return it }
         val serialize = operation != BridgeOperation.SPAWN
         if (serialize) serviceChannel.acquire()
         var connection: BridgeConnection? = null
@@ -719,7 +729,11 @@ class CompanionBridgeRepository(
         val operation = hello.operation
         if (operation == BridgeOperation.HANDOFF) {
             check(!isWatch && state.value.enabled)
-            check(bondedDevices().any { it.address.equals(peer, true) })
+            if (VmTransport.enabled) {
+                check(connection.socket is LocalBridgeSocket && peer == VmTransport.ADDRESS)
+            } else {
+                check(bondedDevices().any { it.address.equals(peer, true) })
+            }
             connection.accept(hello)
             return@handshake operation
         }

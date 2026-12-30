@@ -1,0 +1,41 @@
+name: Local watch test APKs
+on:
+  push:
+    branches: [wear-local-lab]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Build both test apps
+        working-directory: manager
+        run: |
+          ./gradlew :mobile:assembleDebug :wear:assembleDebug -Pcommit="$GITHUB_SHA" -PKSU_PACKAGE_NAME=org.bakasu.wirelab '-PKSU_NAME=BakaSU Local' --max-workers=2
+          mkdir ../pair
+          cp mobile/build/outputs/apk/debug/*.apk ../pair/phone.apk
+          cp wear/build/outputs/apk/debug/*.apk ../pair/watch.apk
+          cd ../pair
+          for apk in phone watch; do
+            id=org.bakasu.wirelab
+            if [ "$apk" = phone ]; then id="$id.debug"; fi
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk.apk"
+            "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$apk.apk" > "$RUNNER_TEMP/$apk.txt"
+            grep -F "package: name='$id'" "$RUNNER_TEMP/$apk.txt"
+          done
+          sha256sum *.apk | tee SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BakaSU-Local
+          path: pair/
+          if-no-files-found: error

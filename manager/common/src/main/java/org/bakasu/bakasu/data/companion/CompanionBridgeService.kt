@@ -156,9 +156,9 @@ class CompanionBridgeService : Service() {
             return START_NOT_STICKY
         }
         try {
-            repository.adapter()
+            if (!VmTransport.enabled) repository.adapter()
             startBridgeForeground()
-            if (repository.isWatch) repository.wifiDirectTcpServerOpener = ::openWifiDirectServers
+            if (repository.isWatch && !VmTransport.enabled) repository.wifiDirectTcpServerOpener = ::openWifiDirectServers
             if (listener?.isActive != true) {
                 listener = scope.launch { listen() }
             } else if (socketsReady) {
@@ -200,7 +200,15 @@ class CompanionBridgeService : Service() {
     }
 
     private suspend fun listen(): Unit = try {
-        coroutineScope {
+        if (VmTransport.enabled) {
+            VmTransport.listen(repository.isWatch, { ready ->
+                socketsReady = ready
+                repository.setListening(this@CompanionBridgeService, ready)
+            }) { socket, streaming ->
+                sockets.add(socket)
+                scope.launch { serve(socket, streaming) }
+            }
+        } else coroutineScope {
             val main = openServer(CompanionBridgeRepository.SERVICE_UUID)
             val spawn = if (repository.isWatch) openServer(CompanionBridgeRepository.SPAWN_UUID) else null
             socketsReady = true
@@ -441,7 +449,7 @@ class CompanionBridgeService : Service() {
         next: BridgeMessage,
     ): BridgeMessage.Ready {
         if (next is BridgeMessage.Ready) return next
-        if (next != BridgeMessage.WifiDirectUpgrade || details.action != BridgeAction.WEBUI) {
+        if (VmTransport.enabled || next != BridgeMessage.WifiDirectUpgrade || details.action != BridgeAction.WEBUI) {
             throw IOException("Unexpected bridge message")
         }
         val group = repository.wifiDirect.startGroupOwner()
