@@ -14,15 +14,20 @@ import org.bakasu.bakasu.BuildConfig
 object VmTransport {
     val enabled = BuildConfig.APPLICATION_ID == "org.bakasu.wirelab"
     internal const val ADDRESS = "LOCAL-VM-1"
+
     @Volatile private var wire: VmWire? = null
+
     @Volatile private var listener: ((BridgeSocket, Boolean) -> Unit)? = null
 
     private fun attach(link: VmWire, watch: Boolean): VmWire {
         wire = link
         link.start { port, spawn ->
             val callback = listener
-            if (callback == null || link !== wire || (!watch && spawn)) port.close()
-            else callback(LocalBridgeSocket(port, watch), spawn)
+            if (callback == null || link !== wire || (!watch && spawn)) {
+                port.close()
+            } else {
+                callback(LocalBridgeSocket(port, watch), spawn)
+            }
         }
         return link
     }
@@ -88,6 +93,8 @@ internal class LocalBridgeSocket(private val port: VmWire.Port, watch: Boolean) 
     override val isConnected get() = port.connected()
     override val inputStream get() = port.input
     override val outputStream get() = port.output
-    override fun connect() { if (!isConnected) throw IOException("Disconnected") }
+    override fun connect() {
+        if (!isConnected) throw IOException("Disconnected")
+    }
     override fun close() = port.close()
 }

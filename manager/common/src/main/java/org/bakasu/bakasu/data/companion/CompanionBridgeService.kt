@@ -208,13 +208,15 @@ class CompanionBridgeService : Service() {
                 sockets.add(socket)
                 scope.launch { serve(socket, streaming) }
             }
-        } else coroutineScope {
-            val main = openServer(CompanionBridgeRepository.SERVICE_UUID)
-            val spawn = if (repository.isWatch) openServer(CompanionBridgeRepository.SPAWN_UUID) else null
-            socketsReady = true
-            repository.setListening(this@CompanionBridgeService, true)
-            launch { acceptConnections(main, streaming = false) }
-            if (spawn != null) launch { acceptConnections(spawn, streaming = true) }
+        } else {
+            coroutineScope {
+                val main = openServer(CompanionBridgeRepository.SERVICE_UUID)
+                val spawn = if (repository.isWatch) openServer(CompanionBridgeRepository.SPAWN_UUID) else null
+                socketsReady = true
+                repository.setListening(this@CompanionBridgeService, true)
+                launch { acceptConnections(main, streaming = false) }
+                if (spawn != null) launch { acceptConnections(spawn, streaming = true) }
+            }
         }
     } catch (error: CancellationException) {
         throw error
