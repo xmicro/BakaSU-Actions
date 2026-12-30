@@ -31,25 +31,53 @@ jobs:
           unzip -q "$RUNNER_TEMP/ksud.zip" -d "$RUNNER_TEMP/daemon"
           daemon=$(find "$RUNNER_TEMP/daemon" -type f -name ksud)
           readelf -h "$daemon" | grep AArch64
-          install -Dm755 "$daemon" manager/common/src/debug/jniLibs/arm64-v8a/libksud.so
-      - name: Build and verify both ARM64 test packages
-        working-directory: manager
+          install -Dm755 "$daemon" native/lib/arm64-v8a/libksud.so
+      - name: Fetch the signed debug pair built before the formatting-only commit
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          ./gradlew :mobile:assembleDebug :wear:assembleDebug -Pcommit="$GITHUB_SHA" -PKSU_PACKAGE_NAME=org.bakasu.wirelab '-PKSU_NAME=BakaSU Local' --max-workers=2
-          mkdir ../pair
-          cp mobile/build/outputs/apk/debug/*.apk ../pair/phone.apk
-          cp wear/build/outputs/apk/debug/*.apk ../pair/watch.apk
-          cd ../pair
+          set -eu
+          git diff --exit-code 3798516ff64f7a733509665aff4c119a355977ad HEAD -- manager
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18249678984/zip" > "$RUNNER_TEMP/base.zip"
+          echo "e465f4d448ebaf8395440aa6625ba478e03d31565d049fc030aafcba3d00d54b  $RUNNER_TEMP/base.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/base.zip" phone.apk watch.apk -d base
+      - name: Add the exact daemon after Gradle, align and re-sign the test pair
+        run: |
+          set -eu
+          sdk="$ANDROID_HOME/build-tools/37.0.0"
+          if [ ! -x "$sdk/apksigner" ]; then sdk=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"); fi
+          export TEST_PASS=$(openssl rand -hex 32)
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -alias local -keyalg RSA -keysize 2048 -validity 3650 -storepass:env TEST_PASS -keypass:env TEST_PASS -dname "CN=Local Wear Test"
+          mkdir pair
           for apk in phone watch; do
             id=org.bakasu.wirelab
             if [ "$apk" = phone ]; then id="$id.debug"; fi
-            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk.apk"
-            "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$apk.apk" > "$RUNNER_TEMP/$apk.txt"
+            "$sdk/apksigner" verify "base/$apk.apk"
+            python3 - "$apk" <<'PYAPK'
+          import sys, zipfile
+          name = sys.argv[1]
+          with zipfile.ZipFile('base/'+name+'.apk') as src, zipfile.ZipFile(name+'-raw.apk','w') as dst:
+              for info in src.infolist():
+                  if info.filename.startswith('META-INF/') and info.filename.endswith(('.RSA','.DSA','.EC','.SF','.MF')):
+                      continue
+                  if info.filename == 'lib/arm64-v8a/libksud.so':
+                      continue
+                  data = src.read(info)
+                  info.extra = b''
+                  dst.writestr(info, data)
+              dst.write('native/lib/arm64-v8a/libksud.so','lib/arm64-v8a/libksud.so',compress_type=zipfile.ZIP_STORED)
+          PYAPK
+            "$sdk/zipalign" -P 16 -f 4 "$apk-raw.apk" "$apk-aligned.apk"
+            "$sdk/apksigner" sign --ks "$RUNNER_TEMP/test.jks" --ks-key-alias local --ks-pass env:TEST_PASS --key-pass env:TEST_PASS --v4-signing-enabled false --out "pair/$apk.apk" "$apk-aligned.apk"
+            "$sdk/apksigner" verify --print-certs "pair/$apk.apk"
+            "$sdk/zipalign" -P 16 -c 4 "pair/$apk.apk"
+            "$sdk/aapt2" dump badging "pair/$apk.apk" > "$RUNNER_TEMP/$apk.txt"
             grep -F "package: name='$id'" "$RUNNER_TEMP/$apk.txt"
-            unzip -p "$apk.apk" lib/arm64-v8a/libksud.so > "$RUNNER_TEMP/$apk-ksud"
-            cmp "$RUNNER_TEMP/$apk-ksud" ../manager/common/src/debug/jniLibs/arm64-v8a/libksud.so
+            unzip -p "pair/$apk.apk" lib/arm64-v8a/libksud.so > "$RUNNER_TEMP/$apk-ksud"
+            cmp "$RUNNER_TEMP/$apk-ksud" native/lib/arm64-v8a/libksud.so
             echo "$apk ARM64 libksud.so verified"
           done
+          cd pair
           sha256sum *.apk | tee SHA256SUMS
       - uses: actions/upload-artifact@v7
         with:
