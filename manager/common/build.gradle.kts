@@ -16,6 +16,7 @@ val baseCppFlags = baseCFlags + "-fno-rtti"
 
 android {
     namespace = "org.bakasu.bakasu"
+    packaging.jniLibs.keepDebugSymbols.add("**/libksud.so")
     compileSdk {
         version = release(rootProject.extra["androidCompileSdkVersion"] as Int) {
             minorApiLevel = rootProject.extra["androidCompileSdkMinorVersion"] as Int

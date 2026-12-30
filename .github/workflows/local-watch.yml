@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   local:
     runs-on: ubuntu-latest
@@ -18,7 +19,20 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - name: Build both test apps
+      - name: Fetch ARM64 daemon built by this repository for the exact base commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          git merge-base --is-ancestor 6ff2d9cc4ab9146e8a71df31b535ad782debb5c1 HEAD
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17404952515/zip" > "$RUNNER_TEMP/ksud.zip"
+          echo "0295f6b4a27091dc12adf2aa97dacdd12a91ed9475a522dca4823d74b3a3298f  $RUNNER_TEMP/ksud.zip" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/daemon"
+          unzip -q "$RUNNER_TEMP/ksud.zip" -d "$RUNNER_TEMP/daemon"
+          daemon=$(find "$RUNNER_TEMP/daemon" -type f -name ksud)
+          readelf -h "$daemon" | grep AArch64
+          install -Dm755 "$daemon" manager/common/src/debug/jniLibs/arm64-v8a/libksud.so
+      - name: Build and verify both ARM64 test packages
         working-directory: manager
         run: |
           ./gradlew :mobile:assembleDebug :wear:assembleDebug -Pcommit="$GITHUB_SHA" -PKSU_PACKAGE_NAME=org.bakasu.wirelab '-PKSU_NAME=BakaSU Local' --max-workers=2
@@ -29,13 +43,16 @@ jobs:
           for apk in phone watch; do
             id=org.bakasu.wirelab
             if [ "$apk" = phone ]; then id="$id.debug"; fi
-            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk.apk"
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk.apk"
             "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$apk.apk" > "$RUNNER_TEMP/$apk.txt"
             grep -F "package: name='$id'" "$RUNNER_TEMP/$apk.txt"
+            unzip -p "$apk.apk" lib/arm64-v8a/libksud.so > "$RUNNER_TEMP/$apk-ksud"
+            cmp "$RUNNER_TEMP/$apk-ksud" ../manager/common/src/debug/jniLibs/arm64-v8a/libksud.so
+            echo "$apk ARM64 libksud.so verified"
           done
           sha256sum *.apk | tee SHA256SUMS
       - uses: actions/upload-artifact@v7
         with:
-          name: BakaSU-Local
+          name: BakaSU-Local2
           path: pair/
           if-no-files-found: error
