@@ -106,3 +106,53 @@ jobs:
           name: BakaSU-Local-unsigned
           path: pair/
           if-no-files-found: error
+
+  phone-sign:
+    name: Sign phone with the Actions Dynamic Manager certificate
+    needs: local
+    if: github.repository == 'xmicro/BakaSU-Actions' && github.ref == 'refs/heads/wear-local-lab' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: BakaSU-Local-unsigned
+          path: pair
+      - name: Verify input and select Android tools
+        run: |
+          set -euo pipefail
+          sdk=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          "$sdk/aapt2" dump badging pair/phone.apk > "$RUNNER_TEMP/phone.txt"
+          grep -F "package: name='org.bakasu.wirelab.debug'" "$RUNNER_TEMP/phone.txt"
+          echo "SDK_TOOLS=$sdk" >> "$GITHUB_ENV"
+      - name: Sign only the phone APK and verify the documented certificate
+        env:
+          STORE_B64: ${{ secrets.KEYSTORE }}
+          STORE_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_NAME: ${{ secrets.KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${STORE_B64:?Repository KEYSTORE is missing}" "${STORE_PASS:?Missing store password}" "${KEY_NAME:?Missing key alias}" "${KEY_PASS:?Missing key password}"
+          store=$(mktemp)
+          trap 'rm -f "$store"' EXIT
+          printf %s "$STORE_B64" | base64 -d > "$store"
+          unset STORE_B64
+          expected=a3d00bc871b0684fb200159ed5ed1c75f8e1b6834da8646c4f06d820e7797b28
+          keytool -exportcert -keystore "$store" -storepass:env STORE_PASS -alias "$KEY_NAME" -file "$RUNNER_TEMP/phone.der"
+          test "$(stat -c %s "$RUNNER_TEMP/phone.der")" = 724
+          echo "$expected  $RUNNER_TEMP/phone.der" | sha256sum -c -
+          "$SDK_TOOLS/apksigner" sign --ks "$store" --ks-key-alias "$KEY_NAME" --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled false --v4-signing-enabled false --out phone.apk pair/phone.apk
+          "$SDK_TOOLS/apksigner" verify --verbose --print-certs phone.apk > "$RUNNER_TEMP/signature.txt"
+          grep -F "certificate SHA-256 digest: $expected" "$RUNNER_TEMP/signature.txt"
+          grep -E 'Verified using v2 scheme .*: true' "$RUNNER_TEMP/signature.txt"
+          "$SDK_TOOLS/zipalign" -P 16 -c 4 phone.apk
+          sha256sum phone.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BakaSU-Local-phone
+          path: phone.apk
+          if-no-files-found: error
