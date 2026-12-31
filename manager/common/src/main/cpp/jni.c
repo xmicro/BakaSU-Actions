@@ -611,13 +611,25 @@ NativeBridgeNP(getDynamicManager, jobject) {
 		return NULL;
 	}
 
+    // The kernel returns exactly 64 hex bytes without a C string terminator.
+    char hash[sizeof(cmd.hash) + 1];
+    for (size_t i = 0; i < sizeof(cmd.hash); ++i) {
+        const unsigned char c = cmd.hash[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+            LOGD("getDynamicManager: invalid certificate hash");
+            return NULL;
+        }
+        hash[i] = (char)c;
+    }
+    hash[sizeof(cmd.hash)] = '\0';
+
     jobject obj = CREATE_JAVA_OBJECT("org/bakasu/bakasu/Natives$DynamicManagerConfig");
     jclass cls = GetEnvironment()->FindClass(env, "org/bakasu/bakasu/Natives$DynamicManagerConfig");
 
 	SET_INT_FIELD(obj, cls, size, (jint)cmd.size);
-	SET_STRING_FIELD(obj, cls, hash, (const char *)cmd.hash);
+	SET_STRING_FIELD(obj, cls, hash, hash);
 
-    LOGD("getDynamicManager: size=0x%x, hash=%.16s...", cmd.size, cmd.hash);
+    LOGD("getDynamicManager: size=0x%x, hash=%.16s...", cmd.size, hash);
 	return obj;
 }
 
