@@ -215,7 +215,7 @@ jobs:
           if [ "${{ github.event_name }}" == "pull_request" ]; then
             export KSU_PACKAGE_NAME="com.resukisu.resukisu.pr${{github.event.pull_request.number}}"
             build_args+=(-PIS_PR_BUILD=true "-PKSU_PACKAGE_NAME=$KSU_PACKAGE_NAME")
-          elif [[ "$GITHUB_REF_NAME" == actions-latest || "$GITHUB_REF_NAME" == actions-wear-dev ]]; then
+          elif [[ "$GITHUB_REF_NAME" == actions-latest || "$GITHUB_REF_NAME" == actions-wear-dev || "$GITHUB_REF_NAME" == claude/* ]]; then
             git fetch --quiet https://github.com/Baka-SU/BakaSU.git main
             UPSTREAM_BASE=$(git merge-base HEAD FETCH_HEAD)
             UPSTREAM_CODE=$((30700 + $(git rev-list --count "$UPSTREAM_BASE")))
@@ -327,7 +327,7 @@ jobs:
             echo "SIGN_KEY_ALIAS=pr-key" >> $GITHUB_ENV
             echo "SIGN_KEYSTORE_PASSWORD=$PR_KEYSTORE_PASSWORD" >> $GITHUB_ENV
             echo "SIGN_KEY_PASSWORD=$PR_KEY_PASSWORD" >> $GITHUB_ENV
-          elif [[ "$GITHUB_REF_NAME" == actions-latest || "$GITHUB_REF_NAME" == actions-wear-dev ]] && [ -z "$PROD_KEYSTORE" ]; then
+          elif [[ "$GITHUB_REF_NAME" == actions-latest || "$GITHUB_REF_NAME" == actions-wear-dev || "$GITHUB_REF_NAME" == claude/* ]] && [ -z "$PROD_KEYSTORE" ]; then
             # Produce a normally signed test APK even when the fork has no signing secrets.
             # Supply your own stable signing secrets for upgrade-compatible builds.
             TEST_PASS=$(openssl rand -hex 32)
@@ -379,7 +379,7 @@ jobs:
 
   telegram-bot-api:
     name: Telegram Bot API
-    if: github.event_name != 'pull_request' && github.event_name != 'workflow_call' && github.ref_name != 'actions-latest' && github.ref_name != 'actions-wear-dev'
+    if: github.event_name != 'pull_request' && github.event_name != 'workflow_call' && github.ref_name != 'actions-latest' && github.ref_name != 'actions-wear-dev' && !startsWith(github.ref_name, 'claude/')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -416,7 +416,7 @@ jobs:
 
   upload-telegram:
     needs: [repack-manager, telegram-bot-api]
-    if: github.event_name != 'pull_request' && github.event_name != 'workflow_call' && github.ref_name != 'actions-latest' && github.ref_name != 'actions-wear-dev'
+    if: github.event_name != 'pull_request' && github.event_name != 'workflow_call' && github.ref_name != 'actions-latest' && github.ref_name != 'actions-wear-dev' && !startsWith(github.ref_name, 'claude/')
     runs-on: ubuntu-latest
 
     steps:
