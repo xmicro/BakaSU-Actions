@@ -7,9 +7,18 @@ permissions:
   contents: read
   actions: read
 jobs:
-  local:
+  init:
+    uses: ./.github/workflows/ksuinit.yml
+  daemon:
+    needs: init
+    uses: ./.github/workflows/ksud.yml
+    with:
+      target: aarch64-linux-android
+      pack_lkm: false
+      repack_lkm: false
+  apps:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
@@ -19,35 +28,49 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - name: Fetch ARM64 daemon built by this repository for the exact base commit
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Build both local debug apps from this checkout
+        working-directory: manager
         run: |
           set -eu
-          git merge-base --is-ancestor 6ff2d9cc4ab9146e8a71df31b535ad782debb5c1 HEAD
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17404952515/zip" > "$RUNNER_TEMP/ksud.zip"
-          echo "0295f6b4a27091dc12adf2aa97dacdd12a91ed9475a522dca4823d74b3a3298f  $RUNNER_TEMP/ksud.zip" | sha256sum -c -
-          mkdir "$RUNNER_TEMP/daemon"
-          unzip -q "$RUNNER_TEMP/ksud.zip" -d "$RUNNER_TEMP/daemon"
-          daemon=$(find "$RUNNER_TEMP/daemon" -type f -name ksud)
+          bash gradlew :mobile:assembleDebug :wear:assembleDebug -PKSU_PACKAGE_NAME=org.bakasu.wirelab -PKSU_NAME="BakaSU Local" --max-workers=2
+          mkdir ../base
+          for variant in mobile wear; do
+            name=phone
+            if [ "$variant" = wear ]; then name=watch; fi
+            dir="$variant/build/outputs/apk/debug"
+            mapfile -t files < <(find "$dir" -name '*.apk')
+            if [ "${#files[@]}" -gt 1 ]; then
+              mapfile -t files < <(find "$dir" -name '*arm64-v8a*.apk')
+            fi
+            test "${#files[@]}" = 1
+            cp "${files[0]}" "../base/$name.apk"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: local-base
+          path: base/
+          retention-days: 1
+          if-no-files-found: error
+  local:
+    needs: [apps, daemon]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: local-base
+          path: base
+      - uses: actions/download-artifact@v8
+        with:
+          name: ksud-aarch64-linux-android
+          path: native-build
+      - name: Package ARM64 apps for local signing
+        run: |
+          set -eu
+          daemon=$(find native-build -type f -name ksud)
           readelf -h "$daemon" | grep AArch64
           install -Dm755 "$daemon" native/lib/arm64-v8a/libksud.so
-      - name: Fetch the signed debug pair built before the formatting-only commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          git diff --exit-code 3798516ff64f7a733509665aff4c119a355977ad HEAD -- manager
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18249678984/zip" > "$RUNNER_TEMP/base.zip"
-          echo "e465f4d448ebaf8395440aa6625ba478e03d31565d049fc030aafcba3d00d54b  $RUNNER_TEMP/base.zip" | sha256sum -c -
-          unzip -q "$RUNNER_TEMP/base.zip" phone.apk watch.apk -d base
-      - name: Add the exact daemon after Gradle, align and re-sign the test pair
-        run: |
-          set -eu
           sdk="$ANDROID_HOME/build-tools/37.0.0"
           if [ ! -x "$sdk/apksigner" ]; then sdk=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"); fi
-          export TEST_PASS=$(openssl rand -hex 32)
-          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -alias local -keyalg RSA -keysize 2048 -validity 3650 -storepass:env TEST_PASS -keypass:env TEST_PASS -dname "CN=Local Wear Test"
           mkdir pair
           for apk in phone watch; do
             id=org.bakasu.wirelab
@@ -68,8 +91,7 @@ jobs:
               dst.write('native/lib/arm64-v8a/libksud.so','lib/arm64-v8a/libksud.so',compress_type=zipfile.ZIP_STORED)
           PYAPK
             "$sdk/zipalign" -P 16 -f 4 "$apk-raw.apk" "$apk-aligned.apk"
-            "$sdk/apksigner" sign --ks "$RUNNER_TEMP/test.jks" --ks-key-alias local --ks-pass env:TEST_PASS --key-pass env:TEST_PASS --v4-signing-enabled false --out "pair/$apk.apk" "$apk-aligned.apk"
-            "$sdk/apksigner" verify --print-certs "pair/$apk.apk"
+            cp "$apk-aligned.apk" "pair/$apk.apk"
             "$sdk/zipalign" -P 16 -c 4 "pair/$apk.apk"
             "$sdk/aapt2" dump badging "pair/$apk.apk" > "$RUNNER_TEMP/$apk.txt"
             grep -F "package: name='$id'" "$RUNNER_TEMP/$apk.txt"
@@ -81,6 +103,6 @@ jobs:
           sha256sum *.apk | tee SHA256SUMS
       - uses: actions/upload-artifact@v7
         with:
-          name: BakaSU-Local2
+          name: BakaSU-Local-unsigned
           path: pair/
           if-no-files-found: error
