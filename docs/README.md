@@ -12,7 +12,7 @@ Follows upstream BakaSU with the ability to update modules with GitHub Actions/C
 
 The goal of this project is to eventually be destroyed and merged with upstream. It has been submitted for PR here: https://github.com/Baka-SU/BakaSU/pull/702. I will loosely maintain it until then for my own personal use.
 
-Installation: Before installing, go to BakaSU settings and set up a Dynamic Manager with size 724 and hash a3d00bc871b0684fb200159ed5ed1c75f8e1b6834da8646c4f06d820e7797b28. (Will apply to all CI as of 12/6.) [https://github.com/xmicro/BakaSU-Actions/actions/runs/47742133441](https://github.com/xmicro/BakaSU-Actions/actions/runs/47850900451) Check latest runs.
+Installation: Before installing, go to BakaSU settings and set up a Dynamic Manager with size 724 and hash a3d00bc871b0684fb200159ed5ed1c75f8e1b6834da8646c4f06d820e7797b28. (Will apply to all CI as of 12/6.) Check latest runs.
 
 Disclaimer: Made with the assistance of AI. Not a zero-shot/"AI slop" project. Design was human-directed and involved extensive iteration. Manually verified and tested. Cross-audited by different agents.
 

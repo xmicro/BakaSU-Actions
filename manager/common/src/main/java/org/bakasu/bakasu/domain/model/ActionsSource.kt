@@ -1,5 +1,6 @@
 package org.bakasu.bakasu.domain.model
 
+import androidx.annotation.StringRes
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import org.bakasu.bakasu.R
@@ -7,6 +8,12 @@ import org.bakasu.bakasu.R
 val actionsEvents = listOf("push", "workflow_dispatch", "schedule", "workflow_run", "repository_dispatch")
 val unsupportedActionsEvents = setOf("pull_request", "pull_request_target", "release")
 fun defaultActionsEvents() = setOf("push", "workflow_dispatch", "schedule")
+
+enum class ActionsSourceMode(val value: String, @param:StringRes val label: Int) {
+    Default("default", R.string.actions_default),
+    Actions("actions", R.string.actions_mode),
+    Disabled("disabled", R.string.actions_disabled),
+}
 
 @Serializable
 data class ActionsSource(
@@ -21,7 +28,7 @@ data class ActionsSource(
 ) {
     fun sameStream(other: ActionsSource) = mode == other.mode && repo.equals(other.repo, true) && workflow == other.workflow && ref == other.ref && artifact == other.artifact && inner == other.inner
     fun validate() {
-        require(mode in setOf("default", "actions", "disabled"))
+        require(ActionsSourceMode.entries.any { it.value == mode })
         if (mode != "actions") return
         requireActions(repo.matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")) && repo.split('/').none { it == "." || it == ".." }, R.string.actions_repo_invalid)
         requireActions(workflow.matches(Regex("[A-Za-z0-9_.-]+")) && workflow !in setOf(".", ".."), R.string.actions_workflow_invalid)
@@ -46,4 +53,11 @@ data class ActionsArtifact(
     val repositoryId: Long,
     val createdAt: String,
     val title: String = "",
-)
+) {
+    @StringRes
+    fun digestMessage(origin: String): Int = when {
+        digest.isNotBlank() -> R.string.actions_digest_verified
+        origin == "nightly.link" -> R.string.actions_digest_third_party
+        else -> R.string.actions_digest_missing
+    }
+}
